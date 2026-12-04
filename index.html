@@ -180,9 +180,10 @@ p{margin:0;font-size:19px;line-height:1.35}
   <header><div class="petit">Plan d'implantation</div><div class="titre" id="planTitre"></div></header>
   <main>
     <div id="planVide" style="display:flex;flex-direction:column;gap:12px">
-      <div class="note">Chargez le plan : la proposition technique (PDF) jointe à l'événement de l'agenda, ou une photo du plan.</div>
+      <div class="note">Chargez le plan : la proposition technique (PDF) jointe à l'événement de l'agenda, ou une image de votre choix (photo du plan papier, capture d'écran, vue satellite) qui servira de fond à annoter.</div>
       <button class="secondaire" id="btnOuvrirPT" style="display:none">1. TÉLÉCHARGER LA PROPOSITION TECHNIQUE</button>
       <button id="btnImporterPlan">CHARGER LE PLAN (PDF OU IMAGE)</button>
+      <button id="btnImporterImage">IMPORTER UNE IMAGE EN FOND</button>
     </div>
     <div id="planPlein" style="display:none;flex-direction:column;gap:12px">
       <div class="note" id="planAide"></div>
@@ -194,7 +195,7 @@ p{margin:0;font-size:19px;line-height:1.35}
       <button class="secondaire" id="btnSupp">SONDAGE SUPPLÉMENTAIRE (hors plan)</button>
       <button class="danger" id="btnNonRealise" style="display:none">SONDAGE NON RÉALISÉ</button>
       <button class="danger" id="btnRetirer" style="display:none">RETIRER DU PLAN</button>
-      <button class="discret" id="btnChangerPlan">Changer de plan</button>
+      <button class="discret" id="btnChangerPlan">Changer le fond du plan (image, PDF, rotation)</button>
     </div>
     <button id="btnPlanRetour" style="background:var(--vert)">RETOUR</button>
   </main>
@@ -228,10 +229,11 @@ p{margin:0;font-size:19px;line-height:1.35}
 <input type="file" id="fichierVideo" accept="video/*" multiple hidden>
 <input type="file" id="fichierPano" accept="image/*" capture="environment" hidden>
 <input type="file" id="fichierPlan" accept="application/pdf,image/*" hidden>
+<input type="file" id="fichierFond" accept="image/*" hidden>
 
 <script>
 'use strict';
-const VERSION = '1.19';
+const VERSION = '1.20';
 const DESTINATAIRE = 'kaliforageingenierie@gmail.com';
 const TAILLE_MAX = 2048, QUALITE = 0.82;
 const RAISONS = ['Obstacle', 'Réseau enterré', 'Accès impossible', 'Refus, sondage décalé', 'Demande du client'];
@@ -385,7 +387,7 @@ async function ouvrirChantier(c){
   ta.innerHTML = '<span>ALBUM DU CHANTIER</span><span class="nb"></span>';
   ta.lastChild.textContent = photos.length ? 'toutes les photos (' + photos.length + ') · ajouter depuis le téléphone' : 'ajouter des photos du téléphone';
   ta.onclick = () => ouvrirGalerie('*', 'chantier'); g.appendChild(ta);
-  const places = Object.keys(c.implantation).length;
+  const places = Object.values(c.implantation).filter(im => im && im.x != null).length;
   const tp = tuile('PLAN', 'large', ouvrirPlan, c.planImage ? (places ? places + ' sondage' + (places > 1 ? 's' : '') + ' positionné' + (places > 1 ? 's' : '') : 'plan chargé') : '');
   tp.firstChild.textContent = "PLAN D'IMPLANTATION"; if (!c.planImage) tp.lastChild.textContent = 'à annoter';
   montrer('chantier');
@@ -702,24 +704,75 @@ async function ouvrirPlan(){
 }
 $('btnOuvrirPT').onclick = () => window.open(chantierCourant.lienPT, '_blank');
 $('btnImporterPlan').onclick = () => $('fichierPlan').click();
-$('btnChangerPlan').onclick = () => choisir('Changer de plan ?', [
-  {texte:'OUI, CHARGER UN AUTRE PLAN (les positions sont gardées)', action: () => $('fichierPlan').click()},
-  {texte:'NON', style:'secondaire'}
+$('btnImporterImage').onclick = () => $('fichierFond').click();
+$('btnChangerPlan').onclick = () => choisir('Changer le fond du plan ?', [
+  {texte:'IMPORTER UNE IMAGE EN FOND', action: () => $('fichierFond').click()},
+  {texte:'CHARGER UN PDF OU UNE IMAGE', style:'secondaire', action: () => $('fichierPlan').click()},
+  {texte:'PIVOTER LE PLAN D\'UN QUART DE TOUR ↻', style:'secondaire', action: pivoterPlan},
+  {texte:'ANNULER', style:'discret'}
 ]);
-$('fichierPlan').onchange = async e => {
+// Image (photo, capture d'écran, vue satellite) → fond JPEG droit, fond blanc, taille lisible
+const PLAN_MAX = 2400, PLAN_MIN = 1600;
+function imageVersFond(f){
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {   // l'élément image respecte l'orientation de la photo
+      URL.revokeObjectURL(url);
+      const w = img.naturalWidth, h = img.naturalHeight;
+      if (!w || !h){ ko(new Error('image vide')); return; }
+      const k = Math.min(PLAN_MAX / Math.max(w, h), Math.max(1, PLAN_MIN / Math.max(w, h)));
+      const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+      const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      enJpeg(cv).then(b => b ? ok(b) : ko(new Error('conversion impossible')), ko);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error('format d\'image non lu par le téléphone : faites une capture d\'écran de l\'image puis importez la capture')); };
+    img.src = url;
+  });
+}
+async function remplacerFond(blob){
+  const c = chantierCourant, poses = sondages(c).filter(s => c.implantation[s] && c.implantation[s].x != null);
+  const appliquer = async effacer => {
+    if (effacer) for (const s of poses){ c.implantation[s].x = null; c.implantation[s].y = null; }
+    c.planImage = blob; await sauverChantier(c); ouvrirPlan();
+  };
+  if (!c.planImage || !poses.length){ await appliquer(false); return; }
+  choisir('Nouveau fond chargé. Que faire des ' + poses.length + ' étiquette(s) déjà posée(s) (' + poses.join(', ') + ') ?', [
+    {texte:'LES REPLACER MOI-MÊME (fond différent)', action: () => appliquer(true)},
+    {texte:'LES GARDER OÙ ELLES SONT (même plan)', style:'secondaire', action: () => appliquer(false)},
+    {texte:'ANNULER (garder l\'ancien fond)', style:'discret'}
+  ]);
+}
+async function lireFichierPlan(f, imageSeule){
+  const pdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+  if (imageSeule && pdf) throw new Error('ce fichier est un PDF : utilisez CHARGER UN PDF OU UNE IMAGE');
+  return pdf ? pdfVersImage(f) : imageVersFond(f);
+}
+for (const id of ['fichierPlan', 'fichierFond']) $(id).onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try {
-    const blob = f.type === 'application/pdf' || /\.pdf$/i.test(f.name) ? await pdfVersImage(f) : await enJpeg(await versCanvas(f, 2400));
-    chantierCourant.planImage = blob; await sauverChantier(chantierCourant); ouvrirPlan();
-  } catch (err) { alert('Plan non chargé : ' + err.message); }
+  try { await remplacerFond(await lireFichierPlan(f, id === 'fichierFond')); }
+  catch (err) { alert('Plan non chargé : ' + err.message); }
 };
+async function pivoterPlan(){   // quart de tour horaire : le fond et les étiquettes tournent ensemble
+  const c = chantierCourant; if (!c.planImage) return;
+  try {
+    const img = await createImageBitmap(c.planImage), cv = document.createElement('canvas');
+    cv.width = img.height; cv.height = img.width;
+    const ctx = cv.getContext('2d'); ctx.translate(cv.width, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0);
+    if (img.close) img.close();
+    const blob = await enJpeg(cv); if (!blob) throw new Error('conversion impossible');
+    for (const s of Object.keys(c.implantation)){ const im = c.implantation[s]; if (im && im.x != null){ const x = im.x; im.x = 1 - im.y; im.y = x; } }
+    c.planImage = blob; await sauverChantier(c); ouvrirPlan(); vibrer();
+  } catch (err) { alert('Rotation impossible : ' + err.message); }
+}
 function majPuces(){
   const c = chantierCourant, z = $('puces'); z.innerHTML = '';
   const l = sondages(c);
   if (!l.length){ const p = document.createElement('p'); p.textContent = 'Touchez + TARIÈRE ou + PÉNÉTRO pour créer une étiquette.'; z.appendChild(p); }
   for (const s of l){
     const b = document.createElement('button'), im = c.implantation[s];
-    b.className = 'puce' + (im ? (im.statut === 'non réalisé' ? ' nonfait' : im.statut === 'conforme' ? ' place' : ' deplace') : '') + (s === sondageChoisi ? ' choisi' : '');
+    const fait = im && (im.x != null || im.statut === 'non réalisé');
+    b.className = 'puce' + (fait ? (im.statut === 'non réalisé' ? ' nonfait' : im.statut === 'conforme' ? ' place' : ' deplace') : '') + (s === sondageChoisi ? ' choisi' : '');
     b.textContent = s; b.onclick = () => { sondageChoisi = s; deplacement = null; majPuces(); };
     z.appendChild(b);
   }
@@ -849,7 +902,7 @@ function toucherPlan(p){
   const s = sondageChoisi;
   if (deplacement && deplacement.s === s){ const d = deplacement; deplacement = null; poser(s, p.x, p.y, d.statut, d.raison); return; }
   const avant = chantierCourant.implantation[s];
-  if (avant && avant.x != null && avant.statut !== 'conforme') poser(s, p.x, p.y, avant.statut, avant.raison);   // déplacé / ajouté : on garde son statut
+  if (avant && avant.statut !== 'conforme' && avant.statut !== 'non réalisé') poser(s, p.x, p.y, avant.statut, avant.raison);   // déplacé / ajouté : on garde son statut
   else poser(s, p.x, p.y, 'conforme', '');
 }
 $('btnRetirer').onclick = async () => {
@@ -917,7 +970,7 @@ async function planAnnote(){
   const c = chantierCourant; if (!c.planImage) return null;
   planImg = await createImageBitmap(c.planImage);
   const W = planImg.width, H = planImg.height, l = sondages(c);
-  const lignes = l.map(s => { const im = c.implantation[s]; return s + ' : ' + (!im ? 'position non indiquée' : im.statut === 'conforme' ? 'conforme au plan' : im.statut === 'ajouté' ? 'sondage supplémentaire (' + im.raison + ')' : im.statut + ' (' + im.raison + ')'); });
+  const lignes = l.map(s => { const im = c.implantation[s]; return s + ' : ' + (!im ? 'position non indiquée' : im.statut === 'conforme' ? (im.x == null ? 'position non indiquée' : 'conforme au plan') : (im.statut === 'ajouté' ? 'sondage supplémentaire (' + im.raison + ')' : im.statut + ' (' + im.raison + ')') + (im.x == null && im.statut !== 'non réalisé' ? ' - position non indiquée' : '')); });
   const pas = Math.round(W / 45), bas = pas * (lignes.length + 2);
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H + bas;
   const ctx = cv.getContext('2d');
@@ -926,7 +979,7 @@ async function planAnnote(){
   ctx.fillStyle = '#000'; ctx.font = 'bold ' + Math.round(pas * .7) + 'px sans-serif'; ctx.textBaseline = 'middle';
   ctx.fillText('Implantation réelle - ' + c.nom + ' - ' + dateFR(c.date), pas, H + pas);
   ctx.font = Math.round(pas * .6) + 'px sans-serif';
-  lignes.forEach((t, i) => { const im = c.implantation[l[i]]; ctx.fillStyle = !im ? '#b3261e' : im.statut === 'conforme' ? '#000' : im.statut === 'déplacé' ? '#d9730d' : im.statut === 'ajouté' ? '#1565c0' : '#b3261e'; ctx.fillText(t, pas, H + pas * (i + 2)); });
+  lignes.forEach((t, i) => { const im = c.implantation[l[i]]; ctx.fillStyle = !im || (im.x == null && im.statut !== 'non réalisé') ? '#b3261e' : im.statut === 'conforme' ? '#000' : im.statut === 'déplacé' ? '#d9730d' : im.statut === 'ajouté' ? '#1565c0' : '#b3261e'; ctx.fillText(t, pas, H + pas * (i + 2)); });
   return new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.9));
 }
 
@@ -1016,7 +1069,7 @@ async function ouvrirEnvoi(){
     const n = nb[code] || 0, facultatif = code === 'PANO';
     ligne(infoCat(code).nom, n ? n + ' photo' + (n > 1 ? 's' : '') : (facultatif ? '—' : 'MANQUE'), !n && !facultatif);
   }
-  const nonPlaces = sondages(c).filter(s => !c.implantation[s]).length;
+  const nonPlaces = sondages(c).filter(s => { const im = c.implantation[s]; return !im || (im.x == null && im.statut !== 'non réalisé'); }).length;
   ligne("PLAN D'IMPLANTATION", !c.planImage ? 'non chargé' : nonPlaces ? nonPlaces + ' sondage(s) non positionné(s)' : 'complet', !c.planImage || nonPlaces > 0);
   const mo = (zipPret.zip.size / 1048576).toFixed(1);
   if (!zipPret.photos.length) note('Aucune photo dans ce chantier.');
