@@ -47,7 +47,7 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
     <div class="diag" id="diag">—</div>
   </div>
 
-  <p class="note">Chaque envoi du foreur s'inscrit dans le registre permanent du bureau (tableau Google « Registre Appli Terrain ») et apparaît ici sans limite de durée, même si le mail n'est pas arrivé. Un lien de téléchargement reste valable 72 h après l'envoi : passé ce délai, demandez au foreur de retoucher ENVOYER (ses photos restent dans son téléphone).<br>
+  <p class="note"><span id="noteSource">Chaque envoi du foreur apparaît ici, même si le mail n'est pas arrivé. Le serveur d'annonce garde les envois 12 h et l'appli du foreur les ré-annonce à chaque ouverture pendant 3 jours : ouvrez cette page au moins une fois par jour, elle garde ensuite tout l'historique sur ce PC.</span> Un lien de téléchargement reste valable 72 h après l'envoi : passé ce délai, demandez au foreur de retoucher ENVOYER (ses photos restent dans son téléphone).<br>
   Page légère : quelques Ko par actualisation, rien n'est téléchargé tant que vous ne cliquez pas.</p>
 </main>
 <script>
@@ -142,6 +142,7 @@ $('btnAjout').onclick = () => {
   ranger(a, {time: Math.floor(Date.now() / 1000), titre: ($('nomManuel').value || '').trim() || 'Ajout manuel', details: '', lien, source: 'manuel'});
   ecrireArchive(a); $('lienManuel').value = ''; $('nomManuel').value = ''; afficher(a);
 };
+if (REGISTRE) $('noteSource').textContent = 'Chaque envoi du foreur s\'inscrit dans le registre permanent du bureau (tableau Google « Registre Appli Terrain ») et apparaît ici sans limite de durée, même si le mail n\'est pas arrivé.';
 $('btnMaj').onclick = actualiser;
 actualiser(); setInterval(actualiser, 5 * 60 * 1000);
 </script>
