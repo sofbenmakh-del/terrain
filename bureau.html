@@ -47,13 +47,14 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
     <div class="diag" id="diag">—</div>
   </div>
 
-  <p class="note">Chaque envoi du foreur apparaît ici, même si le mail n'est pas arrivé. Un lien de téléchargement reste valable 72 h après l'envoi : passé ce délai, demandez au foreur de retoucher ENVOYER (ses photos restent dans son téléphone).<br>
-  Le serveur d'annonce garde les envois 12 h, et l'appli du foreur les ré-annonce à chaque ouverture pendant 3 jours. Ouvrez cette page au moins une fois par jour : elle conserve ensuite tout l'historique sur ce PC.<br>
+  <p class="note">Chaque envoi du foreur s'inscrit dans le registre permanent du bureau (tableau Google « Registre Appli Terrain ») et apparaît ici sans limite de durée, même si le mail n'est pas arrivé. Un lien de téléchargement reste valable 72 h après l'envoi : passé ce délai, demandez au foreur de retoucher ENVOYER (ses photos restent dans son téléphone).<br>
   Page légère : quelques Ko par actualisation, rien n'est téléchargé tant que vous ne cliquez pas.</p>
 </main>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+// Registre permanent (script Google du bureau). Vide = non installé : seule l'annonce 12 h est lue.
+const REGISTRE = '';
 let cle = new URLSearchParams(location.search).get('k') || '';
 try { cle = cle || localStorage.getItem('cleBureau') || ''; if (cle) localStorage.setItem('cleBureau', cle); } catch (e) {}
 const lireArchive = () => { try { return JSON.parse(localStorage.getItem('archiveEnvois') || '{}'); } catch (e) { return {}; } };
@@ -91,11 +92,24 @@ async function actualiser(){
   let archive = migrer(lireArchive()); afficher(archive);
   if (!cle){ $('etat').className = 'etat ko'; $('etat').textContent = 'Clé manquante : ouvrez cette page avec le lien complet (…bureau.html?k=…). Historique local affiché.'; $('diag').textContent = 'Clé du canal : absente'; return; }
   const d = ['Clé du canal : ' + cle.slice(0, 14) + '…', 'Navigateur : ' + navigator.userAgent.split(') ')[0] + ')'];
+  const neufs = []; let regOk = false;
+  // 1. Registre permanent : tous les envois, sans limite de durée
+  if (REGISTRE){
+    const t1 = Date.now();
+    try {
+      const r = await fetch(REGISTRE + '?k=' + encodeURIComponent(cle) + '&_=' + Date.now(), {cache: 'no-store'});
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.erreur === 'clé' ? 'clé refusée' : (j.erreur || 'réponse invalide'));
+      for (const e of j.envois || []) if (e.lien && ranger(archive, {time: e.time, titre: e.titre || ('Chantier ' + e.chantier), details: (e.details || '') + (e.urgent ? ' · URGENT' : ''), lien: e.lien, source: 'registre'})) neufs.push(e.titre);
+      regOk = true;
+      d.push('Registre permanent : joignable (' + (Date.now() - t1) + ' ms), ' + (j.envois || []).length + ' envoi(s) enregistré(s)');
+    } catch (e) { d.push('Registre permanent : INJOIGNABLE (' + e.message + ')'); }
+  } else d.push('Registre permanent : pas encore installé');
   const t0 = Date.now();
   try {
     // no-store + paramètre unique : jamais de réponse resservie par le cache du navigateur
     const r = await fetch('https://ntfy.sh/' + encodeURIComponent(cle) + '/json?poll=1&since=all&_=' + Date.now(), {cache: 'no-store'});
-    const txt = await r.text(); let surServeur = 0; const neufs = [];
+    const txt = await r.text(); let surServeur = 0;
     for (const ligne of txt.split('\n')){
       if (!ligne.trim()) continue;
       let m; try { m = JSON.parse(ligne); } catch (e) { continue; }
@@ -107,15 +121,16 @@ async function actualiser(){
     }
     neufs.forEach(() => {}); nouveaux = new Set(Object.values(archive).filter(e => neufs.length && Date.now() / 1000 - e.time < 86400 && neufs.includes(e.titre)).map(e => e.lien));
     const ok = ecrireArchive(archive); afficher(archive);
-    $('etat').className = 'etat';
-    $('etat').textContent = 'Dernière vérification : ' + new Date().toLocaleTimeString('fr-FR') + (neufs.length ? ' — ' + neufs.length + ' nouvel(s) envoi(s) (surligné(s) en vert).' : ' — rien de nouveau.') + ' Actualisation automatique toutes les 5 minutes.';
-    d.push('Serveur d\'annonce : joignable (HTTP ' + r.status + ', ' + (Date.now() - t0) + ' ms)',
-           'Envois présents sur le serveur (12 dernières heures) : ' + surServeur,
+    $('etat').className = REGISTRE && !regOk ? 'etat ko' : 'etat';
+    $('etat').textContent = (REGISTRE && !regOk ? '⚠ Registre permanent injoignable (voir Diagnostic en bas). ' : '') + 'Dernière vérification : ' + new Date().toLocaleTimeString('fr-FR') + (neufs.length ? ' — ' + neufs.length + ' nouvel(s) envoi(s) (surligné(s) en vert).' : ' — rien de nouveau.') + ' Actualisation automatique toutes les 5 minutes.';
+    d.push('Serveur d\'annonce (12 h) : joignable (HTTP ' + r.status + ', ' + (Date.now() - t0) + ' ms), ' + surServeur + ' envoi(s)',
            'Nouveaux à cette vérification : ' + neufs.length + (neufs.length ? ' → ' + neufs.join(' ; ') : ''),
            'Historique enregistré sur ce PC : ' + Object.keys(archive).length + ' dossier(s)' + (ok ? '' : ' — ⚠ ENREGISTREMENT IMPOSSIBLE (navigation privée ?)'));
   } catch (e) {
-    $('etat').className = 'etat ko';
-    $('etat').textContent = 'Serveur d\'annonce injoignable (' + e.message + ') : historique local affiché. Vérifiez la connexion, puis Actualiser. Les liens reçus par mail restent utilisables (ajout manuel ci-dessous).';
+    if (regOk){ ecrireArchive(archive); afficher(archive); }
+    $('etat').className = regOk ? 'etat' : 'etat ko';
+    $('etat').textContent = regOk ? 'Dernière vérification : ' + new Date().toLocaleTimeString('fr-FR') + ' (registre permanent).' + (neufs.length ? ' ' + neufs.length + ' nouvel(s) envoi(s).' : ' Rien de nouveau.')
+      : 'Serveur injoignable (' + e.message + ') : historique local affiché. Vérifiez la connexion, puis Actualiser. Les liens reçus par mail restent utilisables (ajout manuel ci-dessous).';
     d.push('Serveur d\'annonce : INJOIGNABLE (' + e.message + ')', 'Historique enregistré sur ce PC : ' + Object.keys(archive).length + ' dossier(s)');
   }
   $('diag').textContent = d.join('\n');

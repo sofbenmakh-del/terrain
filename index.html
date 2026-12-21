@@ -86,6 +86,12 @@ p{margin:0;font-size:19px;line-height:1.35}
 #fenetre.ouverte{display:flex}
 #fenetre .boite{background:var(--fond);width:100%;border-radius:20px 20px 0 0;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px;max-height:92vh;overflow:auto}
 #fenetre h2{margin:0 0 4px;font-size:24px}
+#voile{position:fixed;inset:0;background:#0b4f5cf2;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;color:#fff;text-align:center}
+#voile.ouvert{display:flex}
+#voilePct{font-size:64px;font-weight:800}
+#voileTxt{font-size:21px;line-height:1.35;font-weight:700}
+#voile .consigne{font-size:18px;line-height:1.4;background:#fff2;border-radius:12px;padding:12px}
+#voile button{background:transparent;border:2px solid #fff8;color:#fff;font-size:16px;min-height:48px;padding:0 18px}
 #fenetre button{min-height:72px;font-size:21px}
 </style>
 </head>
@@ -222,6 +228,10 @@ p{margin:0;font-size:19px;line-height:1.35}
 
 <!-- FENÊTRE DE CHOIX -->
 <div id="fenetre"><div class="boite" id="boite"></div></div>
+<!-- VOILE D'ENVOI : l'écran reste allumé et le foreur ne quitte pas l'appli pendant l'envoi -->
+<div id="voile"><div id="voilePct">0 %</div><div id="voileTxt">Envoi du dossier…</div>
+  <div class="consigne">NE QUITTEZ PAS L'APPLI<br>et ne verrouillez pas le téléphone<br>jusqu'au message ENVOYÉ.</div>
+  <button id="btnAnnulerEnvoi">Annuler l'envoi</button></div>
 
 <input type="file" id="fichierPhoto" accept="image/*" capture="environment" hidden>
 <input type="file" id="fichierGalerie" accept="image/*" multiple hidden>
@@ -233,8 +243,10 @@ p{margin:0;font-size:19px;line-height:1.35}
 
 <script>
 'use strict';
-const VERSION = '1.20';
+const VERSION = '1.21';
 const DESTINATAIRE = 'kaliforageingenierie@gmail.com';
+// Registre permanent (script Google du bureau) : inscrit l'envoi et envoie le mail tout de suite. Vide = non installé.
+const REGISTRE = '', JETON_REG = 'kali-terrain-envoi';
 const TAILLE_MAX = 2048, QUALITE = 0.82;
 const RAISONS = ['Obstacle', 'Réseau enterré', 'Accès impossible', 'Refus, sondage décalé', 'Demande du client'];
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
@@ -324,15 +336,16 @@ async function afficherAccueil(){
   const zone = $('listeChantiers'); zone.innerHTML = '';
   for (const c of liste){
     const b = document.createElement('button');
-    b.className = 'tuile' + (c.envoye ? ' fait' : (c.urgent ? ' urg' : ''));
+    const suspendu = !c.envoye && c.envoiEnAttente;
+    b.className = 'tuile' + (c.envoye ? ' fait' : (c.urgent || suspendu ? ' urg' : ''));
     b.innerHTML = '<span></span><span class="nb"></span>';
     b.firstChild.textContent = c.nom;
-    b.lastChild.textContent = dateFR(c.date) + (c.envoye ? ' · envoyé' : (c.urgent ? ' · URGENT, à envoyer' : ' · en cours'));
+    b.lastChild.textContent = dateFR(c.date) + (c.envoye ? ' · envoyé' : suspendu ? ' · ENVOI NON TERMINÉ' : (c.urgent ? ' · URGENT, à envoyer' : ' · en cours'));
     b.onclick = () => ouvrirChantier(c);
     zone.appendChild(b);
   }
   $('mailForeur').value = MAIL_FOREUR(); majMailEtat();
-  $('version').textContent = 'Version ' + VERSION + (CLE() ? ' · reliée au bureau' : ' · PAS RELIÉE AU BUREAU');
+  $('version').textContent = 'Version ' + VERSION + (CLE() || REGISTRE ? ' · reliée au bureau' : ' · PAS RELIÉE AU BUREAU');
   document.body.classList.remove('urgent');
   montrer('accueil');
 }
@@ -1132,14 +1145,43 @@ $('btnEnvRetour').onclick = () => ouvrirChantier(chantierCourant);
 // Envoi en un clic (hébergeur public accepté par Kaliforage) : le zip est déposé en ligne (72 h),
 // puis le lien part par mail au bureau via ntfy. Le chantier reste dans le téléphone pour un re-envoi.
 const CLE = () => { try { return localStorage.getItem('cleBureau') || ''; } catch (e) { return ''; } };
+let xhrEnCours = null, envoiAnnule = false;
+function voile(ouvert, texte){ $('voile').classList.toggle('ouvert', ouvert); if (texte) $('voileTxt').textContent = texte; if (ouvert && !texte) $('voilePct').textContent = '…'; }
 function deposer(url, form, extraire){
   return new Promise((ok, ko) => {
-    const x = new XMLHttpRequest(); x.open('POST', url); x.timeout = 600000;
-    x.upload.onprogress = e => { if (e.lengthComputable) note('Envoi en cours : ' + Math.round(100 * e.loaded / e.total) + ' %… Gardez l\'appli ouverte.', true); };
-    x.onload = () => { try { const l = x.status < 300 && extraire(x.responseText); l ? ok(l) : ko(new Error('réponse inattendue')); } catch (e) { ko(e); } };
-    x.onerror = () => ko(new Error('pas de réseau')); x.ontimeout = () => ko(new Error('délai dépassé'));
+    const x = new XMLHttpRequest(); xhrEnCours = x; x.open('POST', url); x.timeout = 1800000;
+    x.upload.onprogress = e => { if (e.lengthComputable){ const p = Math.round(100 * e.loaded / e.total);
+      $('voilePct').textContent = p + ' %'; $('voileTxt').textContent = 'Envoi du dossier : ' + (e.loaded / 1048576).toFixed(0) + ' / ' + (e.total / 1048576).toFixed(0) + ' Mo';
+      note('Envoi en cours : ' + p + ' %… Gardez l\'appli ouverte.', true); } };
+    x.onload = () => { xhrEnCours = null; try { const l = x.status < 300 && extraire(x.responseText); l ? ok(l) : ko(new Error('réponse inattendue')); } catch (e) { ko(e); } };
+    x.onerror = () => { xhrEnCours = null; ko(new Error(envoiAnnule ? 'envoi annulé' : 'connexion coupée')); };
+    x.onabort = () => { xhrEnCours = null; ko(new Error('envoi annulé')); };
+    x.ontimeout = () => { xhrEnCours = null; ko(new Error('délai dépassé')); };
     x.send(form);
   });
+}
+$('btnAnnulerEnvoi').onclick = () => { envoiAnnule = true; if (xhrEnCours) xhrEnCours.abort(); };
+// Reprise après une coupure : on attend que l'appli soit de nouveau à l'écran et que le réseau soit là
+function reprise(){
+  return new Promise(ok => {
+    const test = () => { if (envoiAnnule || (document.visibilityState === 'visible' && navigator.onLine)){ document.removeEventListener('visibilitychange', test); window.removeEventListener('online', test); setTimeout(ok, 2000); } };
+    document.addEventListener('visibilitychange', test); window.addEventListener('online', test); test();
+  });
+}
+// Annonce au registre permanent du bureau (et mail immédiat si demandé), 3 essais
+async function annoncerRegistre(donnees){
+  if (!REGISTRE) return null;
+  for (let essai = 1; essai <= 3; essai++){
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 25000);
+      const r = await fetch(REGISTRE, {method: 'POST', body: JSON.stringify({jeton: JETON_REG, ...donnees}), signal: ctl.signal});
+      clearTimeout(t);
+      const j = await r.json();
+      if (j && j.ok) return j;
+    } catch (e) {}
+    if (essai < 3) await pause(2000);
+  }
+  return null;
 }
 async function deposerZip(z){
   try {
@@ -1150,16 +1192,24 @@ async function deposerZip(z){
     return await deposer('https://upload.gofile.io/uploadfile', f, t => JSON.parse(t).data.downloadPage);
   }
 }
-let envoiEnCours = false, attendreReseau = false;
+let envoiEnCours = false, attendreReseau = false, veille = null;
 const pause = ms => new Promise(ok => setTimeout(ok, ms));
+async function garderEcran(){ try { if (navigator.wakeLock && envoiEnCours && document.visibilityState === 'visible') veille = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (envoiEnCours) garderEcran(); });
 async function envoyer(){
   if (envoiEnCours) return;
+  envoiAnnule = false;
+  try { await envoyerCoeur(); }
+  finally { voile(false); try { if (veille) veille.release(); } catch (e) {} veille = null; }
+}
+async function envoyerCoeur(){
   if (!zipPret){ note('Le dossier est encore en préparation, patientez quelques secondes…'); return; }
   if (!zipPret.photos.length) return;
   const c = chantierCourant, z = zipPret.zip, cle = CLE();
-  if (!cle){ note('Appli pas encore reliée au bureau : ouvrez une fois le lien du chantier dans l\'agenda (ou le lien d\'installation).'); return; }
   if (!navigator.onLine){ attendreReseau = true; note('Pas de réseau. Le dossier partira tout seul dès que le réseau revient si l\'appli reste ouverte, sinon retouchez ENVOYER plus tard. Rien n\'est perdu.'); return; }
   envoiEnCours = true; $('btnEnvoyer').disabled = true;
+  voile(true, 'Préparation de l\'envoi…'); garderEcran();
+  c.envoiEnAttente = Date.now(); await sauverChantier(c);
   const titre = 'Chantier ' + c.nom + ' du ' + dateFR(c.date);
   const details = zipPret.photos.length + ' photos - ' + (z.size / 1048576).toFixed(1) + ' Mo';
   let lien = null;
@@ -1167,21 +1217,32 @@ async function envoyer(){
     // 1. Dépôt du dossier en ligne (réutilisé s'il a déjà été déposé tel quel : pas de double envoi de données)
     if (c.depot && c.depot.taille === z.size && Date.now() - c.depot.quand < 60 * 3600e3) lien = c.depot.lien;
     else {
-      lien = await deposerZip(z);
+      for (let essai = 1; ; essai++){   // coupure (réseau, appli quittée) : reprise automatique, 3 essais
+        try { lien = await deposerZip(z); break; }
+        catch (e){
+          if (envoiAnnule || essai >= 3) throw e;
+          voile(true, 'Connexion coupée : nouvel essai automatique (' + (essai + 1) + '/3)…'); $('voilePct').textContent = '…';
+          await reprise();
+        }
+      }
       c.depot = {lien, taille: z.size, quand: Date.now()}; c.lienEnvoi = lien; await sauverChantier(c);
     }
   } catch (e) {
-    attendreReseau = true;
-    note('Le dossier n\'a pas pu partir (' + e.message + '). Vérifiez le réseau et retouchez ENVOYER. Rien n\'est perdu.');
+    attendreReseau = !envoiAnnule;
+    note((envoiAnnule ? 'Envoi annulé.' : 'Le dossier n\'a pas pu partir (' + e.message + ').') + ' Retouchez ENVOYER quand le réseau est bon. Rien n\'est perdu.');
     envoiEnCours = false; $('btnEnvoyer').disabled = false; return;
   }
-  // 2. Mail au bureau : requête « simple » (formulaire), compatible iPhone et Android, 3 essais
+  voile(true, 'Dossier en ligne ✔ Envoi du mail au bureau…'); $('voilePct').textContent = '✔';
   const copie = MAIL_FOREUR();
+  // 2a. Registre permanent du bureau : inscription + mail envoyé aussitôt depuis le Gmail du bureau
+  const reg = await annoncerRegistre({chantier: c.nom, titre, lien, details, envoyeLe: new Date().toLocaleString('fr-FR'), copie: mailValide(copie) ? copie : '', urgent: !!c.urgent, mail: true});
+  // 2b. Secours : mail par le formulaire en ligne, compatible iPhone et Android, 3 essais
   const champs = new URLSearchParams({_subject: titre + ' - ' + lien, _template: 'table', _captcha: 'false',
     message: titre + ' (' + details + '). Telecharger le dossier (lien valable 72 h) : ' + lien,
     chantier: c.nom, date_chantier: dateFR(c.date), contenu: details, envoye_le: new Date().toLocaleString('fr-FR'), lien});
   if (mailValide(copie)) champs.set('_cc', copie);
-  let mailOk = false, raison = '';
+  if (reg) c.inscrit = true;
+  let mailOk = !!(reg && reg.mail), raison = '';
   for (let essai = 1; essai <= 3 && !mailOk; essai++){
     try {
       const r = await fetch('https://formsubmit.co/ajax/' + DESTINATAIRE, {method: 'POST', headers: {'Accept': 'application/json'}, body: champs});
@@ -1195,18 +1256,19 @@ async function envoyer(){
     // secours : même formulaire en envoi « aveugle » (le service ne renvoie pas de confirmation, mais le mail part)
     try { await fetch('https://formsubmit.co/' + DESTINATAIRE, {method: 'POST', mode: 'no-cors', body: champs}); mailSecours = true; } catch (e) {}
   }
-  let annonceOk = false;
-  for (let essai = 1; essai <= 3 && !annonceOk; essai++){
+  let ntfyOk = false;   // ancien écran de contrôle (12 h), gardé en complément
+  for (let essai = 1; essai <= 3 && cle && !ntfyOk; essai++){
     try {
       const r = await fetch('https://ntfy.sh/', {method: 'POST', body: JSON.stringify({topic: cle, title: titre, message: details + '\n' + lien, click: lien, tags: ['package']})});
-      annonceOk = r.ok;
+      ntfyOk = r.ok;
     } catch (e) {}
-    if (!annonceOk && essai < 3) await pause(2000);
+    if (!ntfyOk && essai < 3) await pause(2000);
   }
-  c.lienEnvoi = lien; c.dateEnvoi = new Date().toISOString();
+  const annonceOk = !!reg || ntfyOk;
+  c.lienEnvoi = lien; c.dateEnvoi = new Date().toISOString(); c.mailOk = mailOk;
   $('btnPartagerLien').style.display = $('btnOuvrirLien').style.display = $('btnMailLien').style.display = 'block';
   if (mailOk || mailSecours || annonceOk){
-    c.envoye = true; await sauverChantier(c); attendreReseau = false; document.body.classList.remove('urgent');
+    c.envoye = true; delete c.envoiEnAttente; await sauverChantier(c); attendreReseau = false; document.body.classList.remove('urgent');
     if (!mailOk){
       note('✔ Dossier en ligne et signalé au bureau' + (annonceOk ? ' (reçu sur l\'écran de contrôle du bureau)' : '') + '. Le mail automatique n\'a pas confirmé : par sécurité, touchez aussi ENVOYER LE DOSSIER PAR WHATSAPP / MAIL.', true);
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
@@ -1247,15 +1309,30 @@ $('btnSupprimer').onclick = () => choisir('Effacer ce chantier et toutes ses pho
     else if (demarrage) await afficherAccueil();
   };
   if ('launchQueue' in window) window.launchQueue.setConsumer(lp => { if (lp.targetURL && new URL(lp.targetURL).searchParams.get('c')) traiterLien(lp.targetURL, false); });
+  const avecLien = !!new URL(location.href).searchParams.get('c');
   await traiterLien(location.href, true);
+  // Envoi interrompu (appli fermée, coupure) : proposé à la reprise dès l'ouverture
+  if (!avecLien) try {
+    const enPanne = (await tousChantiers()).filter(c => !c.envoye && c.envoiEnAttente);
+    if (enPanne.length){
+      const c = enPanne[0];
+      choisir('L\'envoi du chantier ' + c.nom + ' n\'est pas terminé.', [
+        {texte: 'REPRENDRE L\'ENVOI MAINTENANT', action: async () => { chantierCourant = c; await ouvrirEnvoi(); if (zipPret) envoyer(); }},
+        {texte: 'PLUS TARD', style: 'secondaire'}
+      ]);
+    }
+  } catch (e) {}
   // Garde-fou : ré-annonce au bureau des dossiers envoyés depuis moins de 70 h (au plus toutes les 6 h),
   // pour qu'ils restent visibles sur la page bureau même si elle n'a pas été ouverte dans les 12 h.
   try {
     const cle = CLE(), maint = Date.now();
-    if (cle) for (const c of await tousChantiers()){
+    for (const c of await tousChantiers()){
       if (!c.lienEnvoi || !c.dateEnvoi) continue;
       const age = maint - new Date(c.dateEnvoi).getTime();
-      if (age > 70 * 3600e3 || (c.reannonce && maint - c.reannonce < 6 * 3600e3)) continue;
+      if (age > 70 * 3600e3) continue;
+      if (REGISTRE && !c.inscrit) annoncerRegistre({chantier: c.nom, titre: 'Chantier ' + c.nom + ' du ' + dateFR(c.date), lien: c.lienEnvoi, details: '(rattrapage) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR'), copie: '', mail: !c.mailOk})
+        .then(j => { if (j){ c.inscrit = true; sauverChantier(c); } });
+      if (!cle || (c.reannonce && maint - c.reannonce < 6 * 3600e3)) continue;
       fetch('https://ntfy.sh/', {method: 'POST', body: JSON.stringify({topic: cle, title: 'Chantier ' + c.nom + ' du ' + dateFR(c.date),
         message: '(rappel) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR') + '\n' + c.lienEnvoi, click: c.lienEnvoi, tags: ['package']})})
         .then(r => { if (r.ok){ c.reannonce = Date.now(); sauverChantier(c); } }).catch(() => {});
