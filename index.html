@@ -243,10 +243,13 @@ p{margin:0;font-size:19px;line-height:1.35}
 
 <script>
 'use strict';
-const VERSION = '1.21';
+const VERSION = '1.22';
 const DESTINATAIRE = 'kaliforageingenierie@gmail.com';
 // Registre permanent (script Google du bureau) : inscrit l'envoi et envoie le mail tout de suite. Vide = non installé.
 const REGISTRE = '', JETON_REG = 'kali-terrain-envoi';
+// Canal chiffré du registre permanent : l'annonce est chiffrée avec la clé publique du bureau (lisible seulement
+// par la page bureau), relevée toutes les 15 min et gardée sans limite de durée. Aucune clé n'est nécessaire au téléphone.
+const REG_CANAL = 'kalit-reg-3fab705e9d1e3f1fc64d', REG_PUB = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjHSg4ottqY03PjlB5CqgDtSt2ZlLP+mbhgWtBE7c/oRB8Bk5Qx3jhqryyfuqfzcJmT3SIrbL2CBf3FnFdm7KkoIrTV+rxVXiCrP6uYuWyAvSLn1XuNB0BCq8z88WZ+PGMJG04/hctzQBbGFatuQOVsUga0o4r5EpSABtrwGJ6RHsAQ34abKJmm/1zDw11vqEOcmeL5rL2vlV+lE95toq8CIZkHfXtPZEt0iWzlzu2Xla+GKwWiYuSuqWJpCyk0lcjAvBZRsgg2DkcpusBozk3azbeA5NeQ39usjsFE7TLhcXxRbkrsResF6U3NTT7swWJhdT1cGPMaRvnLKbJtXmIQIDAQAB';
 const TAILLE_MAX = 2048, QUALITE = 0.82;
 const RAISONS = ['Obstacle', 'Réseau enterré', 'Accès impossible', 'Refus, sondage décalé', 'Demande du client'];
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
@@ -1168,6 +1171,23 @@ function reprise(){
     document.addEventListener('visibilitychange', test); window.addEventListener('online', test); test();
   });
 }
+const b64 = buf => { const o = new Uint8Array(buf); let s = ''; for (let i = 0; i < o.length; i++) s += String.fromCharCode(o[i]); return btoa(s); };
+async function chiffrerAnnonce(obj){
+  const pub = await crypto.subtle.importKey('spki', Uint8Array.from(atob(REG_PUB), ch => ch.charCodeAt(0)), {name: 'RSA-OAEP', hash: 'SHA-256'}, false, ['encrypt']);
+  const k = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, true, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, new TextEncoder().encode(JSON.stringify(obj)));
+  const rk = await crypto.subtle.encrypt({name: 'RSA-OAEP'}, pub, await crypto.subtle.exportKey('raw', k));
+  return 'KR1.' + b64(rk) + '.' + b64(iv) + '.' + b64(ct);
+}
+async function annoncerChiffre(obj){
+  let msg; try { msg = await chiffrerAnnonce(obj); } catch (e) { return false; }
+  for (let essai = 1; essai <= 3; essai++){
+    try { const r = await fetch('https://ntfy.sh/', {method: 'POST', body: JSON.stringify({topic: REG_CANAL, message: msg})}); if (r.ok) return true; } catch (e) {}
+    if (essai < 3) await pause(2000);
+  }
+  return false;
+}
 // Annonce au registre permanent du bureau (et mail immédiat si demandé), 3 essais
 async function annoncerRegistre(donnees){
   if (!REGISTRE) return null;
@@ -1256,6 +1276,8 @@ async function envoyerCoeur(){
     // secours : même formulaire en envoi « aveugle » (le service ne renvoie pas de confirmation, mais le mail part)
     try { await fetch('https://formsubmit.co/' + DESTINATAIRE, {method: 'POST', mode: 'no-cors', body: champs}); mailSecours = true; } catch (e) {}
   }
+  const chiffreOk = await annoncerChiffre({chantier: c.nom, titre, lien, details, envoyeLe: new Date().toLocaleString('fr-FR'), urgent: !!c.urgent});
+  if (chiffreOk) c.inscritChiffre = true;
   let ntfyOk = false;   // ancien écran de contrôle (12 h), gardé en complément
   for (let essai = 1; essai <= 3 && cle && !ntfyOk; essai++){
     try {
@@ -1264,7 +1286,7 @@ async function envoyerCoeur(){
     } catch (e) {}
     if (!ntfyOk && essai < 3) await pause(2000);
   }
-  const annonceOk = !!reg || ntfyOk;
+  const annonceOk = !!reg || chiffreOk || ntfyOk;
   c.lienEnvoi = lien; c.dateEnvoi = new Date().toISOString(); c.mailOk = mailOk;
   $('btnPartagerLien').style.display = $('btnOuvrirLien').style.display = $('btnMailLien').style.display = 'block';
   if (mailOk || mailSecours || annonceOk){
@@ -1330,6 +1352,8 @@ $('btnSupprimer').onclick = () => choisir('Effacer ce chantier et toutes ses pho
       if (!c.lienEnvoi || !c.dateEnvoi) continue;
       const age = maint - new Date(c.dateEnvoi).getTime();
       if (age > 70 * 3600e3) continue;
+      if (!c.inscritChiffre) annoncerChiffre({chantier: c.nom, titre: 'Chantier ' + c.nom + ' du ' + dateFR(c.date), lien: c.lienEnvoi, details: '(rattrapage) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR')})
+        .then(ok => { if (ok){ c.inscritChiffre = true; sauverChantier(c); } });
       if (REGISTRE && !c.inscrit) annoncerRegistre({chantier: c.nom, titre: 'Chantier ' + c.nom + ' du ' + dateFR(c.date), lien: c.lienEnvoi, details: '(rattrapage) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR'), copie: '', mail: !c.mailOk})
         .then(j => { if (j){ c.inscrit = true; sauverChantier(c); } });
       if (!cle || (c.reannonce && maint - c.reannonce < 6 * 3600e3)) continue;
