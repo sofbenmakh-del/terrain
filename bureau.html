@@ -38,7 +38,7 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
   <div class="bloc">
     <h2>Ajouter un lien reçu par mail ou WhatsApp</h2>
     <p style="margin:0 0 8px;font-size:14px">Si un dossier n'apparaît pas ci-dessus, collez ici le lien reçu (litter.catbox.moe ou gofile.io) : il est rangé dans la liste et gardé sur ce PC.</p>
-    <input id="lienManuel" placeholder="https://litter.catbox.moe/xxxxxx.zip"> <input id="nomManuel" placeholder="Nom du chantier (facultatif)" style="width:min(260px,100%)">
+    <input id="lienManuel" placeholder="https://gofile.io/d/xxxxxx"> <input id="nomManuel" placeholder="Nom du chantier (facultatif)" style="width:min(260px,100%)">
     <button id="btnAjout">Ajouter</button>
   </div>
 
@@ -47,7 +47,7 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
     <div class="diag" id="diag">—</div>
   </div>
 
-  <p class="note"><span id="noteSource">Chaque envoi du foreur apparaît ici, même si le mail n'est pas arrivé. Le serveur d'annonce garde les envois 12 h et l'appli du foreur les ré-annonce à chaque ouverture pendant 3 jours : ouvrez cette page au moins une fois par jour, elle garde ensuite tout l'historique sur ce PC.</span> Un lien de téléchargement reste valable 72 h après l'envoi : passé ce délai, demandez au foreur de retoucher ENVOYER (ses photos restent dans son téléphone).<br>
+  <p class="note"><span id="noteSource">Chaque envoi du foreur apparaît ici, même si le mail n'est pas arrivé. Le serveur d'annonce garde les envois 12 h : ouvrez cette page au moins une fois par jour, elle garde ensuite tout l'historique sur ce PC.</span> Si un lien ne marche plus, demandez au foreur de retoucher ENVOYER (ses photos restent dans son téléphone).<br>
   Page légère : quelques Ko par actualisation, rien n'est téléchargé tant que vous ne cliquez pas.</p>
 </main>
 <script>
@@ -55,38 +55,6 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
 const $ = id => document.getElementById(id);
 // Registre permanent (script Google du bureau). Vide = non installé : seule l'annonce 12 h est lue.
 const REGISTRE = '';
-// Registre permanent chiffré : relevé toutes les 15 min dans registre.json (dépôt), canal direct pour les 12 dernières heures.
-// La clé privée n'est lisible qu'avec la clé du bureau (lien ?k=…).
-const REG_CANAL = 'kalit-reg-3fab705e9d1e3f1fc64d', REG_FICHIER = 'https://raw.githubusercontent.com/sofbenmakh-del/terrain/main/registre.json';
-const REG_PRIV = {"sel": "9cDE+pLvyrpuDwAzbMnH3Q==", "iv": "SW4UfamQRsFiS9g5", "ct": "28jyTrnQ/j9zODZn6tXC9Fdkgvez2CoBTkqyNWWQIVIMX3NAerUtZ95lj43uP/4s3NiZ0QuhK1hD33FEMAELVHgXDhkDVtRZWK+JFgNinIourGKvBl4UxemwT9JXyBZzWtHYlaO3PQ7slHoO6Qx7PacP5LCEdi7G9z4LbRsBTobLssDZtKGWiOsjpHEH0wGw4Tg7hyXJ2EY+aQVszvuq3EcLNHmIwOYQLC+tAu9J8Z+9FiLln2AV4DGC574Zt3MpR4CWk2+sxoxTm5uA+tjcOOIMRy8Pow5e+2pQr9zBlyOBSziVHCz2gaeyWP8xNsTfJ3W/0TyZD9+3Ti3iT48eG3AiyBNpTdxVN57Qcekc5NKAfv0ZNST+ZgGmyUR7lqa/XQKyR2TOKZBSly/XJHZ1JkqyL+sqzZOjT7KpeJc/pO40X44l/meii9Mah/fQoUCcgPPV495Ptyjp//AXlW/ldqF7nIoZd+bmhvLevUbdBsGhsyXA1DYoCSSva5Lq2skIIcQc+RUvNAX1qziE2bqLKpl/YwzTccnYuCYk/aT3WdgNO/Ht8/dnvGOTkxbJ4hJKcKtepsIT4saNvzhUHRVVj8uelpMsGh48Vr4hPJKMCB3/xSULGuqS6DreWAz8BwyqAk2Xdx7Y36bXq65T1tO2IXORA6OAUOVfiqSyJwIX3G8nOIYNP4mw003nMSH0Gk1anN4gFB/NJ+iou3ZS80Z6mp6ONihjc61O4fMjs/qLImN3iQ8DQ2oTWFsxEZleVXAS372W5gb0vBAVVyHVrxqI1SBwbazQXasywBMLwvie7HOOmsT3ai2ng/Ytq/UU98BREQfV1k7iMMhxIfow+DyJIvnaWqMA8J7sYodg4FKxxdBlrTZXTI3Py8h3VwOQebCyGd0ADOFGT5cP+eGVQJLyUZyI0lWfdA8QdBr2PgOKchpX5PLt1N6p+OgPkj8M0vjKaPF9Oy4YdCV3KGS7g9iCELVgz5DrPdfvXdFDBe1PUufoM9GBTh4offOIiBZFIpD3cd1602IA7AGDtrq088TnKSxR352Wof/Pwogu5Dbn5znxnrRDxdhQ4ywhqqk3ce4wuNqUgJRI6jxjdrIno6K0z+K5IjHBBThd3d4a+LXhTLaEkXKnsauMmQJdHkY+ay3h4vGpXfeOmHIXN8s3NY/6By+AH8Igzk+6jQLiOzq8m0wHB7qvJtrgzNLlc9B5mLSiqkwFWqHecFXmOETARUSAkWz5qUSBGWF/qIAcrpCGB4hbawg0UmbAtiXQA3star3O9tKiWxf0mNluA6AdPeNewcczrexk1O7zDzYIvAjcrwIpYMO3yyq3LAWlma+pCVrDh1y7HmxcknXBJnxl+QogRdD3tu3RvOIxoxUYRqGMJHBu5N79siggBd1BZOX5r0WPYv/dkPd1fPhwgg+iMIBs4R9E9DJJyZQHKwRXy53zjXzVQL+1+xpJRxZF1FvoJY2LabWfISF2zwdRTr8p1AHnX7BS2+qBEWIE+szUiWfb8PMCgH3YAQk7TQn0K/vMqL0Q+2ABN1C72PuvimhnuXTIuAs4mFQTNsQEom6XiUssPfz/JmcBH/gxS3n5ll+2zsRsJ6wnrsmFGGwHnjZOB2LL45I3LGUXwJMSEFYnm7wezG45", "it": 250000};
-const deB64 = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
-let clePrivee = null; const dejaLus = new Map();
-async function obtenirClePrivee(){
-  if (clePrivee) return clePrivee;
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(cle), 'PBKDF2', false, ['deriveKey']);
-  const k = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: deB64(REG_PRIV.sel), iterations: REG_PRIV.it, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
-  const pk8 = await crypto.subtle.decrypt({name: 'AES-GCM', iv: deB64(REG_PRIV.iv)}, k, deB64(REG_PRIV.ct));
-  return clePrivee = await crypto.subtle.importKey('pkcs8', pk8, {name: 'RSA-OAEP', hash: 'SHA-256'}, false, ['decrypt']);
-}
-async function dechiffrer(id, msg){
-  if (dejaLus.has(id)) return dejaLus.get(id);
-  let r = null;
-  try {
-    const [v, rk, iv, ct] = String(msg).split('.'); if (v !== 'KR1') throw 0;
-    const raw = await crypto.subtle.decrypt({name: 'RSA-OAEP'}, await obtenirClePrivee(), deB64(rk));
-    const k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
-    r = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: deB64(iv)}, k, deB64(ct))));
-  } catch (e) { r = null; }
-  dejaLus.set(id, r); return r;
-}
-async function lireChiffres(liste, archive, neufs){   // liste : [{id, time, m}]
-  let n = 0;
-  for (const e of liste){
-    const d = await dechiffrer(e.id, e.m); if (!d || !d.lien) continue; n++;
-    if (ranger(archive, {time: e.time, titre: d.titre || ('Chantier ' + d.chantier), details: (d.details || '') + (d.urgent ? ' · URGENT' : ''), lien: d.lien, source: 'registre'})) neufs.push(d.titre);
-  }
-  return n;
-}
 let cle = new URLSearchParams(location.search).get('k') || '';
 try { cle = cle || localStorage.getItem('cleBureau') || ''; if (cle) localStorage.setItem('cleBureau', cle); } catch (e) {}
 const lireArchive = () => { try { return JSON.parse(localStorage.getItem('archiveEnvois') || '{}'); } catch (e) { return {}; } };
@@ -107,7 +75,7 @@ function afficher(archive){
   const t = document.createElement('table');
   t.innerHTML = '<tr><th>Reçu le</th><th>Chantier</th><th>Contenu</th><th></th></tr>';
   for (const e of l){
-    const tr = document.createElement('tr'), expire = Date.now() / 1000 - e.time > 72 * 3600;
+    const tr = document.createElement('tr'), expire = /litter\.catbox/.test(e.lien) && Date.now() / 1000 - e.time > 72 * 3600;
     if (nouveaux.has(e.lien)) tr.className = 'neuf';
     tr.innerHTML = '<td></td><td><b></b></td><td></td><td></td>';
     tr.children[0].textContent = new Date(e.time * 1000).toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'});
@@ -136,22 +104,7 @@ async function actualiser(){
       regOk = true;
       d.push('Registre permanent : joignable (' + (Date.now() - t1) + ' ms), ' + (j.envois || []).length + ' envoi(s) enregistré(s)');
     } catch (e) { d.push('Registre permanent : INJOIGNABLE (' + e.message + ')'); }
-  }
-  // 1 bis. Registre permanent chiffré (relevé automatique) + canal direct des 12 dernières heures
-  try { await obtenirClePrivee(); } catch (e) { d.push('Registre permanent : clé du bureau INCORRECTE, lecture impossible'); }
-  if (clePrivee){
-    try {
-      const r = await fetch(REG_FICHIER + '?_=' + Date.now(), {cache: 'no-store'}), j = await r.json();
-      const n = await lireChiffres(j.envois || [], archive, neufs); regOk = true;
-      d.push('Registre permanent : ' + n + ' envoi(s) enregistré(s)' + (j.garde ? ', dernière écriture le ' + new Date(j.garde * 1000).toLocaleString('fr-FR') : ''));
-    } catch (e) { d.push('Registre permanent : INJOIGNABLE (' + e.message + ')'); }
-    try {
-      const r = await fetch('https://ntfy.sh/' + REG_CANAL + '/json?poll=1&since=all&_=' + Date.now(), {cache: 'no-store'});
-      const liste = (await r.text()).split('\n').map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(m => m && m.event === 'message');
-      const n = await lireChiffres(liste.map(m => ({id: m.id, time: m.time, m: m.message})), archive, neufs);
-      d.push('Canal direct (12 dernières heures) : ' + n + ' envoi(s)');
-    } catch (e) { d.push('Canal direct : INJOIGNABLE (' + e.message + ')'); }
-  }
+  } else d.push('Registre permanent : pas encore installé');
   const t0 = Date.now();
   try {
     // no-store + paramètre unique : jamais de réponse resservie par le cache du navigateur
@@ -161,15 +114,18 @@ async function actualiser(){
       if (!ligne.trim()) continue;
       let m; try { m = JSON.parse(ligne); } catch (e) { continue; }
       if (m.event !== 'message') continue;
-      const lien = m.click || ((m.message || '').match(/https?:\/\/\S+/) || [])[0];
-      if (!lien) continue;
+      let titre = m.title, details = (m.message || '').split('\n')[0], lien = m.click || ((m.message || '').match(/https?:\/\/\S+/) || [])[0];
+      // mail du foreur relayé par le formulaire : {"form_data": "{chantier, date_chantier, contenu, lien…}"}
+      try { let fd = JSON.parse(m.message).form_data; if (typeof fd === 'string') fd = JSON.parse(fd);
+        if (fd && fd.lien){ lien = fd.lien; titre = 'Chantier ' + (fd.chantier || '') + (fd.date_chantier ? ' du ' + fd.date_chantier : ''); details = fd.contenu || ''; } } catch (e) {}
+      if (!lien || !/^https:\/\//.test(lien)) continue;
       surServeur++;
-      if (ranger(archive, {time: m.time, titre: m.title, details: (m.message || '').split('\n')[0], lien, source: 'serveur'})) neufs.push(m.title);
+      if (ranger(archive, {time: m.time, titre, details, lien, source: 'serveur'})) neufs.push(titre);
     }
     neufs.forEach(() => {}); nouveaux = new Set(Object.values(archive).filter(e => neufs.length && Date.now() / 1000 - e.time < 86400 && neufs.includes(e.titre)).map(e => e.lien));
     const ok = ecrireArchive(archive); afficher(archive);
-    $('etat').className = !regOk ? 'etat ko' : 'etat';
-    $('etat').textContent = (!regOk ? '⚠ Registre permanent injoignable (voir Diagnostic en bas). ' : '') + 'Dernière vérification : ' + new Date().toLocaleTimeString('fr-FR') + (neufs.length ? ' — ' + neufs.length + ' nouvel(s) envoi(s) (surligné(s) en vert).' : ' — rien de nouveau.') + ' Actualisation automatique toutes les 5 minutes.';
+    $('etat').className = REGISTRE && !regOk ? 'etat ko' : 'etat';
+    $('etat').textContent = (REGISTRE && !regOk ? '⚠ Registre permanent injoignable (voir Diagnostic en bas). ' : '') + 'Dernière vérification : ' + new Date().toLocaleTimeString('fr-FR') + (neufs.length ? ' — ' + neufs.length + ' nouvel(s) envoi(s) (surligné(s) en vert).' : ' — rien de nouveau.') + ' Actualisation automatique toutes les 5 minutes.';
     d.push('Serveur d\'annonce (12 h) : joignable (HTTP ' + r.status + ', ' + (Date.now() - t0) + ' ms), ' + surServeur + ' envoi(s)',
            'Nouveaux à cette vérification : ' + neufs.length + (neufs.length ? ' → ' + neufs.join(' ; ') : ''),
            'Historique enregistré sur ce PC : ' + Object.keys(archive).length + ' dossier(s)' + (ok ? '' : ' — ⚠ ENREGISTREMENT IMPOSSIBLE (navigation privée ?)'));
@@ -189,7 +145,7 @@ $('btnAjout').onclick = () => {
   ranger(a, {time: Math.floor(Date.now() / 1000), titre: ($('nomManuel').value || '').trim() || 'Ajout manuel', details: '', lien, source: 'manuel'});
   ecrireArchive(a); $('lienManuel').value = ''; $('nomManuel').value = ''; afficher(a);
 };
-$('noteSource').textContent = 'Chaque envoi du foreur (appli 1.22 ou plus récente) s\'inscrit dans le registre permanent et apparaît ici sans limite de durée, même si le mail n\'est pas arrivé et même si cette page est restée fermée.';
+if (REGISTRE) $('noteSource').textContent = 'Chaque envoi du foreur s\'inscrit dans le registre permanent du bureau (tableau Google « Registre Appli Terrain ») et apparaît ici sans limite de durée, même si le mail n\'est pas arrivé.';
 $('btnMaj').onclick = actualiser;
 actualiser(); setInterval(actualiser, 5 * 60 * 1000);
 </script>

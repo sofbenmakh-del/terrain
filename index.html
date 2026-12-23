@@ -243,13 +243,10 @@ p{margin:0;font-size:19px;line-height:1.35}
 
 <script>
 'use strict';
-const VERSION = '1.22';
+const VERSION = '1.24';
 const DESTINATAIRE = 'kaliforageingenierie@gmail.com';
 // Registre permanent (script Google du bureau) : inscrit l'envoi et envoie le mail tout de suite. Vide = non installé.
 const REGISTRE = '', JETON_REG = 'kali-terrain-envoi';
-// Canal chiffré du registre permanent : l'annonce est chiffrée avec la clé publique du bureau (lisible seulement
-// par la page bureau), relevée toutes les 15 min et gardée sans limite de durée. Aucune clé n'est nécessaire au téléphone.
-const REG_CANAL = 'kalit-reg-3fab705e9d1e3f1fc64d', REG_PUB = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjHSg4ottqY03PjlB5CqgDtSt2ZlLP+mbhgWtBE7c/oRB8Bk5Qx3jhqryyfuqfzcJmT3SIrbL2CBf3FnFdm7KkoIrTV+rxVXiCrP6uYuWyAvSLn1XuNB0BCq8z88WZ+PGMJG04/hctzQBbGFatuQOVsUga0o4r5EpSABtrwGJ6RHsAQ34abKJmm/1zDw11vqEOcmeL5rL2vlV+lE95toq8CIZkHfXtPZEt0iWzlzu2Xla+GKwWiYuSuqWJpCyk0lcjAvBZRsgg2DkcpusBozk3azbeA5NeQ39usjsFE7TLhcXxRbkrsResF6U3NTT7swWJhdT1cGPMaRvnLKbJtXmIQIDAQAB';
 const TAILLE_MAX = 2048, QUALITE = 0.82;
 const RAISONS = ['Obstacle', 'Réseau enterré', 'Accès impossible', 'Refus, sondage décalé', 'Demande du client'];
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
@@ -348,7 +345,7 @@ async function afficherAccueil(){
     zone.appendChild(b);
   }
   $('mailForeur').value = MAIL_FOREUR(); majMailEtat();
-  $('version').textContent = 'Version ' + VERSION + (CLE() || REGISTRE ? ' · reliée au bureau' : ' · PAS RELIÉE AU BUREAU');
+  $('version').textContent = 'Version ' + VERSION;
   document.body.classList.remove('urgent');
   montrer('accueil');
 }
@@ -1171,22 +1168,43 @@ function reprise(){
     document.addEventListener('visibilitychange', test); window.addEventListener('online', test); test();
   });
 }
-const b64 = buf => { const o = new Uint8Array(buf); let s = ''; for (let i = 0; i < o.length; i++) s += String.fromCharCode(o[i]); return btoa(s); };
-async function chiffrerAnnonce(obj){
-  const pub = await crypto.subtle.importKey('spki', Uint8Array.from(atob(REG_PUB), ch => ch.charCodeAt(0)), {name: 'RSA-OAEP', hash: 'SHA-256'}, false, ['encrypt']);
-  const k = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, true, ['encrypt']);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, new TextEncoder().encode(JSON.stringify(obj)));
-  const rk = await crypto.subtle.encrypt({name: 'RSA-OAEP'}, pub, await crypto.subtle.exportKey('raw', k));
-  return 'KR1.' + b64(rk) + '.' + b64(iv) + '.' + b64(ct);
-}
-async function annoncerChiffre(obj){
-  let msg; try { msg = await chiffrerAnnonce(obj); } catch (e) { return false; }
-  for (let essai = 1; essai <= 3; essai++){
-    try { const r = await fetch('https://ntfy.sh/', {method: 'POST', body: JSON.stringify({topic: REG_CANAL, message: msg})}); if (r.ok) return true; } catch (e) {}
-    if (essai < 3) await pause(2000);
+// Mail au bureau par le formulaire en ligne (contenu inchangé : nom du chantier, lien, copie au foreur).
+// Le formulaire relaie aussi le mail vers le canal privé du bureau (clé du lien d'agenda) : la page « Chantiers reçus »
+// le voit aussitôt, et l'appli s'en sert d'accusé de réception (ntfy.sh refuse les envois directs des pages web depuis le 16/12/2026).
+async function confirmeMail(cle, lien, delaiMs){
+  if (!cle) return false;
+  const code = lien.split('/').filter(Boolean).pop();
+  const fin = Date.now() + delaiMs;
+  while (Date.now() < fin){
+    try { const t = await (await fetch('https://ntfy.sh/' + encodeURIComponent(cle) + '/json?poll=1&since=30m&_=' + Date.now(), {cache: 'no-store'})).text(); if (t.includes(code)) return true; } catch (e) {}
+    await pause(5000);
   }
   return false;
+}
+async function envoyerMail(c, titre, lien, details, cle){
+  const copie = MAIL_FOREUR();
+  const champs = new URLSearchParams({_subject: titre + ' - ' + lien, _template: 'table', _captcha: 'false',
+    message: titre + ' (' + details + '). Telecharger le dossier : ' + lien,
+    chantier: c.nom, date_chantier: dateFR(c.date), contenu: details, envoye_le: new Date().toLocaleString('fr-FR'), lien});
+  if (mailValide(copie)) champs.set('_cc', copie);
+  if (cle) champs.set('_webhook', 'https://ntfy.sh/' + encodeURIComponent(cle));
+  let ok = false, vu = false, secours = false, raison = '';
+  for (let essai = 1; essai <= 2 && !ok; essai++){
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 100000);
+      const r = await fetch('https://formsubmit.co/ajax/' + DESTINATAIRE, {method: 'POST', headers: {'Accept': 'application/json'}, body: champs, signal: ctl.signal});
+      clearTimeout(t);
+      const rep = await r.json().catch(() => ({}));
+      if (r.ok && String(rep.success) === 'true') ok = true; else raison = rep.message || ('code ' + r.status);
+    } catch (e) { raison = e.name === 'AbortError' ? 'le service de mail ne répond pas' : e.message; }
+    if (cle){ vu = await confirmeMail(cle, lien, ok ? 30000 : 90000); if (vu) ok = true; }   // relais reçu = formulaire traité, mail compris
+    if (!ok && essai === 1){ voile(true, 'Le service de mail tarde : nouvel essai…'); await pause(3000); }
+  }
+  if (!ok){
+    try { await fetch('https://formsubmit.co/' + DESTINATAIRE, {method: 'POST', mode: 'no-cors', body: champs}); secours = true; } catch (e) {}
+    if (secours && cle){ vu = await confirmeMail(cle, lien, 60000); if (vu) ok = true; }
+  }
+  return {ok, vu, secours, raison};
 }
 // Annonce au registre permanent du bureau (et mail immédiat si demandé), 3 essais
 async function annoncerRegistre(donnees){
@@ -1203,13 +1221,15 @@ async function annoncerRegistre(donnees){
   }
   return null;
 }
+// Hébergeur : Gofile d'abord (Litterbox rejette les dépôts depuis décembre 2026, parfois après avoir tout reçu), Litterbox en secours
 async function deposerZip(z){
   try {
-    const f = new FormData(); f.append('reqtype', 'fileupload'); f.append('time', '72h'); f.append('fileToUpload', z, z.name);
-    return await deposer('https://litterbox.catbox.moe/resources/internals/api.php', f, t => /^https:\/\//.test(t.trim()) ? t.trim() : null);
-  } catch (e) {
     const f = new FormData(); f.append('file', z, z.name);
     return await deposer('https://upload.gofile.io/uploadfile', f, t => JSON.parse(t).data.downloadPage);
+  } catch (e) {
+    if (envoiAnnule) throw e;
+    const f = new FormData(); f.append('reqtype', 'fileupload'); f.append('time', '72h'); f.append('fileToUpload', z, z.name);
+    return await deposer('https://litterbox.catbox.moe/resources/internals/api.php', f, t => /^https:\/\//.test(t.trim()) ? t.trim() : null);
   }
 }
 let envoiEnCours = false, attendreReseau = false, veille = null;
@@ -1253,40 +1273,14 @@ async function envoyerCoeur(){
     envoiEnCours = false; $('btnEnvoyer').disabled = false; return;
   }
   voile(true, 'Dossier en ligne ✔ Envoi du mail au bureau…'); $('voilePct').textContent = '✔';
-  const copie = MAIL_FOREUR();
-  // 2a. Registre permanent du bureau : inscription + mail envoyé aussitôt depuis le Gmail du bureau
-  const reg = await annoncerRegistre({chantier: c.nom, titre, lien, details, envoyeLe: new Date().toLocaleString('fr-FR'), copie: mailValide(copie) ? copie : '', urgent: !!c.urgent, mail: true});
-  // 2b. Secours : mail par le formulaire en ligne, compatible iPhone et Android, 3 essais
-  const champs = new URLSearchParams({_subject: titre + ' - ' + lien, _template: 'table', _captcha: 'false',
-    message: titre + ' (' + details + '). Telecharger le dossier (lien valable 72 h) : ' + lien,
-    chantier: c.nom, date_chantier: dateFR(c.date), contenu: details, envoye_le: new Date().toLocaleString('fr-FR'), lien});
-  if (mailValide(copie)) champs.set('_cc', copie);
+  // 2a. Registre Google du bureau (inactif tant que REGISTRE est vide)
+  const reg = await annoncerRegistre({chantier: c.nom, titre, lien, details, envoyeLe: new Date().toLocaleString('fr-FR'), urgent: !!c.urgent, mail: true});
   if (reg) c.inscrit = true;
-  let mailOk = !!(reg && reg.mail), raison = '';
-  for (let essai = 1; essai <= 3 && !mailOk; essai++){
-    try {
-      const r = await fetch('https://formsubmit.co/ajax/' + DESTINATAIRE, {method: 'POST', headers: {'Accept': 'application/json'}, body: champs});
-      const rep = await r.json().catch(() => ({}));
-      if (r.ok && String(rep.success) === 'true') mailOk = true; else raison = rep.message || ('code ' + r.status);
-    } catch (e) { raison = e.message; }
-    if (!mailOk && essai < 3) await pause(3000);
-  }
-  let mailSecours = false;
-  if (!mailOk){
-    // secours : même formulaire en envoi « aveugle » (le service ne renvoie pas de confirmation, mais le mail part)
-    try { await fetch('https://formsubmit.co/' + DESTINATAIRE, {method: 'POST', mode: 'no-cors', body: champs}); mailSecours = true; } catch (e) {}
-  }
-  const chiffreOk = await annoncerChiffre({chantier: c.nom, titre, lien, details, envoyeLe: new Date().toLocaleString('fr-FR'), urgent: !!c.urgent});
-  if (chiffreOk) c.inscritChiffre = true;
-  let ntfyOk = false;   // ancien écran de contrôle (12 h), gardé en complément
-  for (let essai = 1; essai <= 3 && cle && !ntfyOk; essai++){
-    try {
-      const r = await fetch('https://ntfy.sh/', {method: 'POST', body: JSON.stringify({topic: cle, title: titre, message: details + '\n' + lien, click: lien, tags: ['package']})});
-      ntfyOk = r.ok;
-    } catch (e) {}
-    if (!ntfyOk && essai < 3) await pause(2000);
-  }
-  const annonceOk = !!reg || chiffreOk || ntfyOk;
+  // 2b. Mail au bureau (relayé vers la page « Chantiers reçus »)
+  const res = await envoyerMail(c, titre, lien, details, cle);
+  const mailOk = !!(reg && reg.mail) || res.ok, mailSecours = res.secours, raison = res.raison;
+  const chiffreOk = res.vu;
+  const annonceOk = !!reg || chiffreOk;
   c.lienEnvoi = lien; c.dateEnvoi = new Date().toISOString(); c.mailOk = mailOk;
   $('btnPartagerLien').style.display = $('btnOuvrirLien').style.display = $('btnMailLien').style.display = 'block';
   if (mailOk || mailSecours || annonceOk){
@@ -1296,7 +1290,8 @@ async function envoyerCoeur(){
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
       envoiEnCours = false; $('btnEnvoyer').disabled = false; return;
     }
-    note('✔ ENVOYÉ au bureau le ' + new Date().toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'}) + '.' + (mailValide(copie) ? ' Une copie (accusé d\'envoi) part sur ' + copie + '.' : ' Ajoutez votre adresse mail sur l\'accueil pour recevoir un accusé d\'envoi.') + ' Vous pouvez fermer l\'appli.', true);
+    const copie = MAIL_FOREUR();
+    note('✔ ENVOYÉ au bureau le ' + new Date().toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'}) + (chiffreOk ? ' (réception confirmée)' : '') + '.' + (mailValide(copie) ? ' Une copie (accusé d\'envoi) part sur ' + copie + '.' : ' Ajoutez votre adresse mail sur l\'accueil pour recevoir un accusé d\'envoi.') + ' Vous pouvez fermer l\'appli.', true);
     if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
   } else {
     // le dossier est en ligne : seul le mail automatique a échoué → le foreur transmet le lien lui-même
@@ -1347,19 +1342,13 @@ $('btnSupprimer').onclick = () => choisir('Effacer ce chantier et toutes ses pho
   // Garde-fou : ré-annonce au bureau des dossiers envoyés depuis moins de 70 h (au plus toutes les 6 h),
   // pour qu'ils restent visibles sur la page bureau même si elle n'a pas été ouverte dans les 12 h.
   try {
-    const cle = CLE(), maint = Date.now();
+    const maint = Date.now();
     for (const c of await tousChantiers()){
-      if (!c.lienEnvoi || !c.dateEnvoi) continue;
-      const age = maint - new Date(c.dateEnvoi).getTime();
-      if (age > 70 * 3600e3) continue;
-      if (!c.inscritChiffre) annoncerChiffre({chantier: c.nom, titre: 'Chantier ' + c.nom + ' du ' + dateFR(c.date), lien: c.lienEnvoi, details: '(rattrapage) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR')})
-        .then(ok => { if (ok){ c.inscritChiffre = true; sauverChantier(c); } });
-      if (REGISTRE && !c.inscrit) annoncerRegistre({chantier: c.nom, titre: 'Chantier ' + c.nom + ' du ' + dateFR(c.date), lien: c.lienEnvoi, details: '(rattrapage) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR'), copie: '', mail: !c.mailOk})
-        .then(j => { if (j){ c.inscrit = true; sauverChantier(c); } });
-      if (!cle || (c.reannonce && maint - c.reannonce < 6 * 3600e3)) continue;
-      fetch('https://ntfy.sh/', {method: 'POST', body: JSON.stringify({topic: cle, title: 'Chantier ' + c.nom + ' du ' + dateFR(c.date),
-        message: '(rappel) envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR') + '\n' + c.lienEnvoi, click: c.lienEnvoi, tags: ['package']})})
-        .then(r => { if (r.ok){ c.reannonce = Date.now(); sauverChantier(c); } }).catch(() => {});
+      if (!c.lienEnvoi || !c.dateEnvoi || c.mailOk !== false) continue;   // mail confirmé (ou ancien envoi) : rien à refaire
+      if (maint - new Date(c.dateEnvoi).getTime() > 70 * 3600e3 || (c.reannonce && maint - c.reannonce < 6 * 3600e3)) continue;
+      c.reannonce = maint; await sauverChantier(c);
+      envoyerMail(c, 'Chantier ' + c.nom + ' du ' + dateFR(c.date), c.lienEnvoi, '(renvoi automatique, envoyé le ' + new Date(c.dateEnvoi).toLocaleString('fr-FR') + ')', CLE())
+        .then(r => { if (r.ok){ c.mailOk = true; sauverChantier(c); } });
     }
   } catch (e) {}
 })();
