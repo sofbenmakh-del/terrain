@@ -33,6 +33,7 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
 <header><h1>Chantiers reçus de l'appli terrain</h1><button class="sec" id="btnMaj">Actualiser</button></header>
 <main>
   <div class="etat" id="etat">Chargement…</div>
+  <p style="margin:0 0 14px"><a class="btn" id="btnDossier" target="_blank" rel="noopener" style="display:none">Ouvrir le dossier de tous les chantiers</a></p>
   <div id="liste"></div>
 
   <div class="bloc">
@@ -53,6 +54,30 @@ button.sec{background:#fff;color:var(--bleu);border:2px solid var(--bleu)}
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
+const VERSION_PAGE = '2';   // à augmenter à chaque modification : les onglets restés ouverts se rechargent seuls
+// Dossier unique du bureau chez l'hébergeur : un sous-dossier par envoi. Accès chiffré, lisible seulement avec la clé du bureau.
+const DOSSIER_BUREAU = 'Y9qavk716bzXgVL/9N61/g==.bYm23CSkE+HtBHjD.C5j1OCLB/rgZlVApdmuXTMVY4BDvjY4yC63BKaUUPzxJ1Q/EK76cQw73jSAajBv++KPDXH+M9NbLnbE6BN1ls83e87DKS6iWZbKgD1J2ddn+tSiVPE/YBUEt+sTjKCT/iSOnb6DXiFDwyXZJoq/6Q0FOikxqHV+cVXIdkbFsfeUtCyT9wEI=';
+async function accesBureau(cle){
+  if (!cle) return null;
+  try {
+    const [sel, iv, ct] = DOSSIER_BUREAU.split('.').map(x => Uint8Array.from(atob(x), h => h.charCodeAt(0)));
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(cle), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: sel, iterations: 200000, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv}, k, ct)));
+  } catch (e) { return null; }
+}
+let verifVersion = 0;
+async function majPage(){
+  if (Date.now() - verifVersion < 25 * 60e3) return; verifVersion = Date.now();
+  try {
+    const t = await (await fetch('bureau.html?_=' + Date.now(), {cache: 'no-store'})).text();
+    const v = (t.match(/VERSION_PAGE = '(\d+)'/) || [])[1];
+    if (!v || +v <= +VERSION_PAGE || $('lienManuel').value || $('nomManuel').value) return;
+    if (sessionStorage.getItem('majVers') === v) return;   // une seule tentative par version
+    sessionStorage.setItem('majVers', v);
+    const u = new URL(location.href); u.searchParams.set('v', v); location.replace(u.href);
+  } catch (e) {}
+}
 // Registre permanent (script Google du bureau). Vide = non installé : seule l'annonce 12 h est lue.
 const REGISTRE = '';
 let cle = new URLSearchParams(location.search).get('k') || '';
@@ -91,7 +116,7 @@ function afficher(archive){
 async function actualiser(){
   let archive = migrer(lireArchive()); afficher(archive);
   if (!cle){ $('etat').className = 'etat ko'; $('etat').textContent = 'Clé manquante : ouvrez cette page avec le lien complet (…bureau.html?k=…). Historique local affiché.'; $('diag').textContent = 'Clé du canal : absente'; return; }
-  const d = ['Clé du canal : ' + cle.slice(0, 14) + '…', 'Navigateur : ' + navigator.userAgent.split(') ')[0] + ')'];
+  const d = ['Version de la page : ' + VERSION_PAGE, 'Clé du canal : ' + cle.slice(0, 14) + '…', 'Navigateur : ' + navigator.userAgent.split(') ')[0] + ')'];
   const neufs = []; let regOk = false;
   // 1. Registre permanent : tous les envois, sans limite de durée
   if (REGISTRE){
@@ -147,7 +172,10 @@ $('btnAjout').onclick = () => {
 };
 if (REGISTRE) $('noteSource').textContent = 'Chaque envoi du foreur s\'inscrit dans le registre permanent du bureau (tableau Google « Registre Appli Terrain ») et apparaît ici sans limite de durée, même si le mail n\'est pas arrivé.';
 $('btnMaj').onclick = actualiser;
-actualiser(); setInterval(actualiser, 5 * 60 * 1000);
+accesBureau(cle).then(a => { if (a){ $('btnDossier').href = a.p; $('btnDossier').style.display = ''; } });
+actualiser(); majPage(); setInterval(() => { actualiser(); majPage(); }, 5 * 60 * 1000);
+// retour sur l'onglet : actualisation immédiate
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible'){ actualiser(); majPage(); } });
 </script>
 </body>
 </html>

@@ -243,7 +243,7 @@ p{margin:0;font-size:19px;line-height:1.35}
 
 <script>
 'use strict';
-const VERSION = '1.24';
+const VERSION = '1.25';
 const DESTINATAIRE = 'kaliforageingenierie@gmail.com';
 // Registre permanent (script Google du bureau) : inscrit l'envoi et envoie le mail tout de suite. Vide = non installé.
 const REGISTRE = '', JETON_REG = 'kali-terrain-envoi';
@@ -1187,9 +1187,11 @@ async function envoyerMail(c, titre, lien, details, cle){
     message: titre + ' (' + details + '). Telecharger le dossier : ' + lien,
     chantier: c.nom, date_chantier: dateFR(c.date), contenu: details, envoye_le: new Date().toLocaleString('fr-FR'), lien});
   if (mailValide(copie)) champs.set('_cc', copie);
-  if (cle) champs.set('_webhook', 'https://ntfy.sh/' + encodeURIComponent(cle));
+  // titre et lien en clair dans l'annonce : lisibles par toutes les versions de la page bureau, même un onglet resté ouvert
+  if (cle) champs.set('_webhook', 'https://ntfy.sh/' + encodeURIComponent(cle) + '?title=' + encodeURIComponent(titre) + '&click=' + encodeURIComponent(lien));
+  const depose = !!(c.depot && c.depot.bureau && c.depot.lien === lien);   // déjà dans le dossier du bureau : inutile de faire patienter le foreur
   let ok = false, vu = false, secours = false, raison = '';
-  for (let essai = 1; essai <= 2 && !ok; essai++){
+  for (let essai = 1; essai <= (depose ? 1 : 2) && !ok; essai++){
     try {
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 100000);
       const r = await fetch('https://formsubmit.co/ajax/' + DESTINATAIRE, {method: 'POST', headers: {'Accept': 'application/json'}, body: champs, signal: ctl.signal});
@@ -1197,12 +1199,12 @@ async function envoyerMail(c, titre, lien, details, cle){
       const rep = await r.json().catch(() => ({}));
       if (r.ok && String(rep.success) === 'true') ok = true; else raison = rep.message || ('code ' + r.status);
     } catch (e) { raison = e.name === 'AbortError' ? 'le service de mail ne répond pas' : e.message; }
-    if (cle){ vu = await confirmeMail(cle, lien, ok ? 30000 : 90000); if (vu) ok = true; }   // relais reçu = formulaire traité, mail compris
-    if (!ok && essai === 1){ voile(true, 'Le service de mail tarde : nouvel essai…'); await pause(3000); }
+    if (cle){ vu = await confirmeMail(cle, lien, ok || depose ? 20000 : 90000); if (vu) ok = true; }   // relais reçu = formulaire traité, mail compris
+    if (!ok && essai === 1 && !depose){ voile(true, 'Le service de mail tarde : nouvel essai…'); await pause(3000); }
   }
   if (!ok){
     try { await fetch('https://formsubmit.co/' + DESTINATAIRE, {method: 'POST', mode: 'no-cors', body: champs}); secours = true; } catch (e) {}
-    if (secours && cle){ vu = await confirmeMail(cle, lien, 60000); if (vu) ok = true; }
+    if (secours && cle && !depose){ vu = await confirmeMail(cle, lien, 60000); if (vu) ok = true; }
   }
   return {ok, vu, secours, raison};
 }
@@ -1222,10 +1224,34 @@ async function annoncerRegistre(donnees){
   return null;
 }
 // Hébergeur : Gofile d'abord (Litterbox rejette les dépôts depuis décembre 2026, parfois après avoir tout reçu), Litterbox en secours
-async function deposerZip(z){
+// Dossier unique du bureau chez l'hébergeur : un sous-dossier par envoi. Accès chiffré, lisible seulement avec la clé du bureau.
+const DOSSIER_BUREAU = 'Y9qavk716bzXgVL/9N61/g==.bYm23CSkE+HtBHjD.C5j1OCLB/rgZlVApdmuXTMVY4BDvjY4yC63BKaUUPzxJ1Q/EK76cQw73jSAajBv++KPDXH+M9NbLnbE6BN1ls83e87DKS6iWZbKgD1J2ddn+tSiVPE/YBUEt+sTjKCT/iSOnb6DXiFDwyXZJoq/6Q0FOikxqHV+cVXIdkbFsfeUtCyT9wEI=';
+async function accesBureau(cle){
+  if (!cle) return null;
   try {
-    const f = new FormData(); f.append('file', z, z.name);
-    return await deposer('https://upload.gofile.io/uploadfile', f, t => JSON.parse(t).data.downloadPage);
+    const [sel, iv, ct] = DOSSIER_BUREAU.split('.').map(x => Uint8Array.from(atob(x), h => h.charCodeAt(0)));
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(cle), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({name: 'PBKDF2', salt: sel, iterations: 200000, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv}, k, ct)));
+  } catch (e) { return null; }
+}
+let deposeBureau = false;
+async function sousDossier(nom){
+  const a = await accesBureau(CLE()); if (!a) return null;
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+    const r = await fetch('https://api.gofile.io/contents/createFolder', {method: 'POST', signal: ctl.signal, headers: {'Authorization': 'Bearer ' + a.t, 'Content-Type': 'application/json'}, body: JSON.stringify({parentFolderId: a.f, folderName: nom})});
+    clearTimeout(t); const j = await r.json();
+    return j.status === 'ok' && j.data && j.data.id ? {jeton: a.t, id: j.data.id} : null;
+  } catch (e) { return null; }
+}
+async function deposerZip(z){
+  deposeBureau = false;
+  const h = new Date(), sd = await sousDossier(z.name.replace(/\.zip$/i, '') + ' ' + String(h.getHours()).padStart(2, '0') + 'h' + String(h.getMinutes()).padStart(2, '0'));
+  try {
+    const f = new FormData(); if (sd){ f.append('token', sd.jeton); f.append('folderId', sd.id); } f.append('file', z, z.name);
+    const page = await deposer('https://upload.gofile.io/uploadfile', f, t => JSON.parse(t).data.downloadPage);
+    deposeBureau = !!sd; return page;
   } catch (e) {
     if (envoiAnnule) throw e;
     const f = new FormData(); f.append('reqtype', 'fileupload'); f.append('time', '72h'); f.append('fileToUpload', z, z.name);
@@ -1265,7 +1291,7 @@ async function envoyerCoeur(){
           await reprise();
         }
       }
-      c.depot = {lien, taille: z.size, quand: Date.now()}; c.lienEnvoi = lien; await sauverChantier(c);
+      c.depot = {lien, taille: z.size, quand: Date.now(), bureau: deposeBureau}; c.lienEnvoi = lien; await sauverChantier(c);
     }
   } catch (e) {
     attendreReseau = !envoiAnnule;
@@ -1280,18 +1306,24 @@ async function envoyerCoeur(){
   const res = await envoyerMail(c, titre, lien, details, cle);
   const mailOk = !!(reg && reg.mail) || res.ok, mailSecours = res.secours, raison = res.raison;
   const chiffreOk = res.vu;
-  const annonceOk = !!reg || chiffreOk;
+  const auBureau = !!(c.depot && c.depot.bureau && c.depot.lien === lien);
+  const annonceOk = !!reg || chiffreOk || auBureau;
   c.lienEnvoi = lien; c.dateEnvoi = new Date().toISOString(); c.mailOk = mailOk;
   $('btnPartagerLien').style.display = $('btnOuvrirLien').style.display = $('btnMailLien').style.display = 'block';
   if (mailOk || mailSecours || annonceOk){
     c.envoye = true; delete c.envoiEnAttente; await sauverChantier(c); attendreReseau = false; document.body.classList.remove('urgent');
+    if (!mailOk && auBureau){
+      note('✔ ENVOYÉ : le dossier est déposé dans le dossier du bureau. (Le mail automatique n\'a pas confirmé, ce n\'est pas grave.) Vous pouvez fermer l\'appli.', true);
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      envoiEnCours = false; $('btnEnvoyer').disabled = false; return;
+    }
     if (!mailOk){
       note('✔ Dossier en ligne et signalé au bureau' + (annonceOk ? ' (reçu sur l\'écran de contrôle du bureau)' : '') + '. Le mail automatique n\'a pas confirmé : par sécurité, touchez aussi ENVOYER LE DOSSIER PAR WHATSAPP / MAIL.', true);
       if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
       envoiEnCours = false; $('btnEnvoyer').disabled = false; return;
     }
     const copie = MAIL_FOREUR();
-    note('✔ ENVOYÉ au bureau le ' + new Date().toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'}) + (chiffreOk ? ' (réception confirmée)' : '') + '.' + (mailValide(copie) ? ' Une copie (accusé d\'envoi) part sur ' + copie + '.' : ' Ajoutez votre adresse mail sur l\'accueil pour recevoir un accusé d\'envoi.') + ' Vous pouvez fermer l\'appli.', true);
+    note('✔ ENVOYÉ au bureau le ' + new Date().toLocaleString('fr-FR', {dateStyle: 'short', timeStyle: 'short'}) + (chiffreOk || auBureau ? ' (réception confirmée)' : '') + '.' + (mailValide(copie) ? ' Une copie (accusé d\'envoi) part sur ' + copie + '.' : ' Ajoutez votre adresse mail sur l\'accueil pour recevoir un accusé d\'envoi.') + ' Vous pouvez fermer l\'appli.', true);
     if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
   } else {
     // le dossier est en ligne : seul le mail automatique a échoué → le foreur transmet le lien lui-même
